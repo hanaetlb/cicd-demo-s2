@@ -9,6 +9,9 @@ permissions:
 jobs:
   verifier:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -18,7 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - run: docker build -t cicd-demo-s2:ci .
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" -t cicd-demo-s2:ci .
       - run: docker run -d --name cicd-demo-s2-ci -p 127.0.0.1:3000:3000 cicd-demo-s2:ci
       - name: Vérifier la santé
         run: |
@@ -34,6 +37,18 @@ jobs:
         run: |
           set -o pipefail
           curl -fsS 'http://127.0.0.1:3000/api/calcul/ttc?prix=100&tva=20' | grep -F '"prixTTC":120'
+      - name: Publier l'image sur GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          IMAGE="${IMAGE,,}"
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag cicd-demo-s2:ci "$IMAGE:$GITHUB_SHA"
+          docker tag cicd-demo-s2:ci "$IMAGE:latest"
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
       - name: Nettoyer
         if: always()
         run: docker rm -f cicd-demo-s2-ci || true
