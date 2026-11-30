@@ -12,7 +12,12 @@ app.get("/", (req, res) => {
 });
 
 app.get("/api/health", (req, res) => {
-  res.json({ status: "OK" });
+  res.json({
+    status: "OK",
+    version: "V2",
+    application: "CI/CD Demo S2",
+    timestamp: new Date().toISOString()
+  });
 });
 
 app.get("/api/calcul/ttc", (req, res) => {
