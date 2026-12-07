@@ -1,4 +1,4 @@
-name: CI
+name: CI - Vérifier et publier
 on:
   pull_request:
     branches: [main]
@@ -6,12 +6,17 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'cicd-main' || github.run_id }}
+  cancel-in-progress: false
 jobs:
   verifier:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -37,18 +42,35 @@ jobs:
         run: |
           set -o pipefail
           curl -fsS 'http://127.0.0.1:3000/api/calcul/ttc?prix=100&tva=20' | grep -F '"prixTTC":120'
-      - name: Publier l'image sur GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ghcr.io/${{ github.repository }}
-        run: |
-          IMAGE="${IMAGE,,}"
-          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker tag cicd-demo-s2:ci "$IMAGE:$GITHUB_SHA"
-          docker tag cicd-demo-s2:ci "$IMAGE:latest"
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
       - name: Nettoyer
         if: always()
         run: docker rm -f cicd-demo-s2-ci || true
+      - name: Préparer le nom de l’image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf 'IMAGE_NAME=%s\n' "$IMAGE_NAME" >> "$GITHUB_ENV"
+      - name: Se connecter à GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tagger l’image validée
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker tag cicd-demo-s2:ci "$IMAGE_NAME:$GITHUB_SHA"
+          docker tag cicd-demo-s2:ci "$IMAGE_NAME:latest"
+          docker image ls "$IMAGE_NAME"
+      - name: Publier les deux tags
+        id: publish
+        shell: bash
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker push "$IMAGE_NAME:$GITHUB_SHA" | tee push.log
+          digest=$(awk '$2 == "digest:" {print $3}' push.log)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker push "$IMAGE_NAME:latest"
+          printf 'image=%s@%s\n' "$IMAGE_NAME" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Image validée : `%s@%s`\n' "$IMAGE_NAME" "$digest" >> "$GITHUB_STEP_SUMMARY"

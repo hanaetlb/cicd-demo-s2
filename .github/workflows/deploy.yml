@@ -1,0 +1,39 @@
+name: Déployer sur la VM
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Digest sha256 publié par une CI réussie sur main
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: cicd-main
+  cancel-in-progress: false
+jobs:
+  deployer:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, cd-lab]
+    permissions: {}
+    steps:
+      - name: Déployer le digest sur la VM
+        shell: bash
+        env:
+          DIGEST: ${{ inputs.digest }}
+          VM_HOST: ${{ vars.VM_HOST }}
+          SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Digest invalide" >&2; exit 1; }
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}@$DIGEST"
+          [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$ ]]
+          [[ "$VM_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            "deploy@$VM_HOST" "bash ~/cicd-lab/deploy.sh '$IMAGE'"
