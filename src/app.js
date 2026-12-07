@@ -9,11 +9,10 @@ app.get("/", (req, res) => {
     application: "CI/CD Demo S2",
     message: "API prête pour le pipeline CI"
   });
-
+});
 
 app.get("/api/health", (req, res) => {
   res.json({ status: "OK" });
-
 });
 
 app.get("/api/calcul/ttc", (req, res) => {
